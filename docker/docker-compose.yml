@@ -1,0 +1,368 @@
+x-app-common: &app-common
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  image: siso-backend:local
+  env_file:
+    - path: ../.env.example
+      required: true
+    - path: ../.env
+      required: false
+  environment: &app-environment
+    NODE_ENV: production
+    NODE_ROLE: api
+    HOST: 0.0.0.0
+    PORT: 3000
+    DATABASE_URL: postgresql://siso:${POSTGRES_PASSWORD:-change-me-development-only}@pgbouncer:6432/siso?pgbouncer=true&connection_limit=20&pool_timeout=20
+    REDIS_URL: redis://redis:6379/0
+    MINIO_ENDPOINT: minio
+    MINIO_PORT: 9000
+    MINIO_BUCKET: siso-media
+  networks:
+    - siso-network
+  healthcheck: &app-healthcheck
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 10s
+    timeout: 3s
+    retries: 10
+    start_period: 30s
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *app-common
+    ports:
+      - "3000:3000"
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_healthy
+
+  app-2:
+    <<: *app-common
+    command: ["node", "dist/main.js"]
+    depends_on:
+      app:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_healthy
+
+  app-3:
+    <<: *app-common
+    command: ["node", "dist/main.js"]
+    depends_on:
+      app:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+      app-2:
+        condition: service_healthy
+      app-3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/nginx-health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
+    environment:
+      POSTGRES_DB: siso
+      POSTGRES_USER: siso
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-development-only}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-change-me-replication-only}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/primary/init-replication.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U siso -d siso"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  postgres-replica:
+    image: postgres:15-alpine
+    user: postgres
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        set -eu;
+        until pg_isready -h postgres -p 5432 -U siso -d siso; do sleep 2; done;
+        if [ ! -s "$${PGDATA}/PG_VERSION" ]; then
+          mkdir -p "$${PGDATA}";
+          rm -rf "$${PGDATA:?}"/*;
+          printf 'postgres:5432:*:replicator:%s\n' "$${REPLICATION_PASSWORD}" > /tmp/replica.pgpass;
+          chmod 0600 /tmp/replica.pgpass;
+          export PGPASSFILE=/tmp/replica.pgpass;
+          export PGPASSWORD="$${REPLICATION_PASSWORD}";
+          pg_basebackup -h postgres -p 5432 -D "$${PGDATA}" -U replicator -Fp -Xs -P -R;
+          cp /tmp/replica.pgpass "$${PGDATA}/.pgpass";
+          chmod 0600 "$${PGDATA}/.pgpass";
+        fi;
+        exec docker-entrypoint.sh postgres -c hot_standby=on
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_DB: siso
+      POSTGRES_USER: siso
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-development-only}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-change-me-replication-only}
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U siso -d siso"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.1-p3
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        sed "s|__POSTGRES_PASSWORD__|$${DB_PASSWORD}|g" /etc/pgbouncer/pgbouncer.ini.template > /tmp/pgbouncer.ini;
+        printf '"%s" "%s"\n' "$${DB_USER}" "$${DB_PASSWORD}" > /tmp/pgbouncer-users.txt;
+        exec pgbouncer /tmp/pgbouncer.ini
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: siso
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me-development-only}
+      DB_NAME: siso
+      AUTH_TYPE: trust
+      LISTEN_PORT: 6432
+    ports:
+      - "6432:6432"
+    volumes:
+      - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U siso -d siso"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0-alpine
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/redis_exporter", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-siso_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change-this-minio-secret}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        until mc alias set local http://minio:9000 "$${MINIO_ACCESS_KEY}" "$${MINIO_SECRET_KEY}"; do sleep 2; done;
+        mc mb --ignore-existing local/siso-media;
+        while sleep 30; do mc stat local/siso-media >/dev/null || exit 1; done
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-siso_minio}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-change-this-minio-secret}
+    depends_on:
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "mc", "stat", "local/siso-media"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  bullmq-worker:
+    <<: *app-common
+    environment:
+      <<: *app-environment
+      NODE_ROLE: worker
+    command: ["node", "dist/queue/worker.js"]
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.kill(1,0)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://siso:${POSTGRES_PASSWORD:-change-me-development-only}@postgres:5432/siso?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/postgres_exporter", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      app:
+        condition: service_healthy
+      postgres-exporter:
+        condition: service_healthy
+      redis-exporter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-change-me-grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards/provider.yml:/etc/grafana/provisioning/dashboards/provider.yml:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - siso-network
+    restart: unless-stopped
+
+networks:
+  siso-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  postgres_replica_data:
+  redis_data:
+  minio_data:
+  prometheus_data:
+  grafana_data:

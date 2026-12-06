@@ -1,0 +1,834 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EstadoUsuario {
+  ACTIVO
+  FALLECIDO
+}
+
+enum EstadoOrganizacion {
+  BORRADOR
+  ACTIVA
+}
+
+enum EstadoVida {
+  ACTIVO
+  FALLECIDO
+  RETIRADO
+  SUSPENDIDO
+}
+
+enum EstadoMandato {
+  VIGENTE
+  POR_VENCER
+  VENCIDO
+  TRANSICION
+  PRORROGA
+  EN_DISPUTA
+}
+
+enum TipoBajaDefinitiva {
+  FALLECIMIENTO
+  RENUNCIA
+  EXPULSION
+}
+
+enum EstadoBajaDefinitiva {
+  PENDIENTE
+  APROBADA
+  NOTIFICADA
+  RECHAZADA
+  CERRADA
+}
+
+model Usuario {
+  id                       String                    @id @default(uuid())
+  ci                       String                    @unique
+  nombreCompleto           String
+  fotoUrl                  String
+  audioUrl                 String
+  estado                   EstadoUsuario
+  fechaFallecimiento       DateTime?
+  passwordHash             String
+  fcmToken                 String?
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+  miembros                 Miembro[]
+  bajas                    BajaDefinitiva[]          @relation("UsuarioBaja")
+  noticias                 Noticia[]                 @relation("AutorNoticia")
+  solicitudes              Solicitud[]               @relation("Solicitante")
+  solicitudesRevelacion    SolicitudRevelacion[]     @relation("SolicitanteRevelacion")
+  denunciasPresentadas     Denuncia[]                @relation("Denunciante")
+  denunciasRecibidas       Denuncia[]                @relation("Denunciado")
+  mensajesEnviados         Message[]                 @relation("MensajeEmisor")
+  mensajesRecibidos        Message[]                 @relation("MensajeDestinatario")
+  documentosVersionados   DocumentoVersion[]        @relation("VersionAutor")
+  auditorias               Auditoria[]               @relation("ActorAuditoria")
+  reacciones               NoticiaReaccion[]
+  lecturas                 NoticiaLectura[]
+  noticiasGuardadas        NoticiaGuardada[]
+  anuncios                 Anuncio[]                 @relation("AutorAnuncio")
+  refreshTokens            RefreshToken[]
+  passwordResets           PasswordReset[]
+  consentimientoEstadistica ConsentimientoEstadistica[]
+  evaluacionesRealizadas   EvaluacionDirigente[]     @relation("EvaluadorUsuario")
+  evaluacionesRecibidas    EvaluacionDirigente[]     @relation("EvaluadoUsuario")
+}
+
+model Organizacion {
+  id                 String                    @id @default(uuid())
+  nombre             String
+  sigla              String
+  tipo               String
+  departamento       String
+  municipio          String
+  personeriaUrl      String
+  estatutoUrl        String
+  reglamentoUrl      String
+  estado             EstadoOrganizacion
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  niveles            Nivel[]
+  miembros           Miembro[]
+  mandatos           Mandato[]
+  bajas              BajaDefinitiva[]
+  padrones           Padron[]
+  actas              Acta[]
+  procesosElectorales ProcesoElectoral[]
+  convocatorias      Convocatoria[]
+  mesas              Mesa[]
+  votos              VotoEmision[]
+  conflictos         ConflictoElectoral[]
+  denuncias          Denuncia[]
+  solicitudes        Solicitud[]
+  reuniones          Reunion[]
+  proyectos          Proyecto[]
+  documentos         Documento[]
+  noticias           Noticia[]
+  auditorias         Auditoria[]
+  syncQueue          SyncQueue[]
+  blockchainAnchors  BlockchainAnchor[]
+  anuncios           Anuncio[]
+  instructivas       Instructiva[]
+  informesGestion    InformeGestion[]
+  aportes            Aporte[]
+  evaluaciones       EvaluacionDirigente[]
+}
+
+model Nivel {
+  id                    String               @id @default(uuid())
+  organizacionId        String
+  nombreLocal           String
+  tipo                  String
+  padreId               String?
+  orden                 Int
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  organizacion          Organizacion         @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  padre                 Nivel?               @relation("JerarquiaNivel", fields: [padreId], references: [id], onDelete: SetNull)
+  hijos                 Nivel[]              @relation("JerarquiaNivel")
+  miembros              Miembro[]
+  mandatos              Mandato[]
+  bajasAprobadas        BajaDefinitiva[]     @relation("NivelAprobador")
+  actas                 Acta[]
+  mesas                 Mesa[]
+  solicitudesOrigen     SolicitudMovimiento[] @relation("NivelOrigen")
+  solicitudesDestino    SolicitudMovimiento[] @relation("NivelDestino")
+  reuniones             Reunion[]
+  proyectos             Proyecto[]
+  documentos            Documento[]
+  instructivas          Instructiva[]
+}
+
+model Miembro {
+  id                    String               @id @default(uuid())
+  usuarioId             String
+  organizacionId        String
+  nivelId               String
+  rol                   String
+  estadoVida            EstadoVida           @default(ACTIVO)
+  fechaAlta             DateTime
+  fechaBaja             DateTime?
+  motivoBaja            String?
+  audioConsentimientoUrl String
+  hash                  String
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  usuario               Usuario              @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  organizacion          Organizacion         @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel                 Nivel                @relation(fields: [nivelId], references: [id], onDelete: Restrict)
+  mandatos              Mandato[]            @relation("AutoridadMandato")
+  bajasComoMiembro      BajaDefinitiva[]     @relation("MiembroBaja")
+  bajasComoAutoridad    BajaDefinitiva[]     @relation("AutoridadInmediata")
+  bajasComoAprobador    BajaDefinitiva[]     @relation("AutoridadAprobadora")
+  resolucionesConflicto ResolucionConflicto[]
+  acreditaciones        Acreditacion[]
+  votos                 VotoEmision[]
+  movimientos           SolicitudMovimiento[]
+  reunionesConvocadas   Reunion[]            @relation("ConvocanteReunion")
+  compromisos           Compromiso[]         @relation("ResponsableCompromiso")
+  proyectosResponsable  Proyecto[]           @relation("ResponsableProyecto")
+  instructivas          Instructiva[]        @relation("AutorInstructiva")
+  refrendos             InstructivaRefrendo[]
+  informesGestion       InformeGestion[]
+  aportes               Aporte[]
+  evaluacionesRealizadas EvaluacionDirigente[] @relation("EvaluadorMiembro")
+  evaluacionesRecibidas EvaluacionDirigente[] @relation("EvaluadoMiembro")
+
+  @@unique([usuarioId, organizacionId])
+  @@index([organizacionId, estadoVida])
+}
+
+model Mandato {
+  id             String        @id @default(uuid())
+  organizacionId String
+  autoridadId    String
+  cargoId        String
+  fechaInicio    DateTime
+  fechaFin       DateTime
+  estado         EstadoMandato
+  hash           String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organizacion   Organizacion  @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  autoridad      Miembro       @relation("AutoridadMandato", fields: [autoridadId], references: [id], onDelete: Restrict)
+  cargo          Nivel         @relation(fields: [cargoId], references: [id], onDelete: Restrict)
+  prorrogas      Prorroga[]
+  evaluaciones   EvaluacionDirigente[]
+}
+
+model BajaDefinitiva {
+  id                    String                @id @default(uuid())
+  miembroId             String
+  usuarioId             String
+  organizacionId        String
+  tipo                  TipoBajaDefinitiva
+  motivo                String
+  evidenciaUrl          String
+  autoridadInmediataId String
+  autoridadAprobadoraId String
+  nivelAprobadorId      String
+  estado                EstadoBajaDefinitiva
+  cadenaNotificaciones  Json
+  fechaSolicitud        DateTime
+  fechaAprobacion       DateTime?
+  fechaNotificacion     DateTime?
+  hash                  String
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  miembro               Miembro               @relation("MiembroBaja", fields: [miembroId], references: [id], onDelete: Cascade)
+  usuario               Usuario                @relation("UsuarioBaja", fields: [usuarioId], references: [id], onDelete: Restrict)
+  organizacion          Organizacion           @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  autoridadInmediata    Miembro                @relation("AutoridadInmediata", fields: [autoridadInmediataId], references: [id], onDelete: Restrict)
+  autoridadAprobadora   Miembro                @relation("AutoridadAprobadora", fields: [autoridadAprobadoraId], references: [id], onDelete: Restrict)
+  nivelAprobador        Nivel                  @relation("NivelAprobador", fields: [nivelAprobadorId], references: [id], onDelete: Restrict)
+
+  @@index([estado, nivelAprobadorId])
+}
+
+model Padron {
+  id             String       @id @default(uuid())
+  organizacionId String
+  estado         String
+  hash           String
+  fechaCongelamiento DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+}
+
+model Acta {
+  id             String       @id @default(uuid())
+  organizacionId String
+  nivelId        String
+  tipo           String
+  contenido      String
+  archivoUrl     String
+  firmas         Json
+  hash           String
+  fecha          DateTime
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel          Nivel        @relation(fields: [nivelId], references: [id], onDelete: Restrict)
+}
+
+model ProcesoElectoral {
+  id             String       @id @default(uuid())
+  organizacionId String
+  nombre         String
+  estado         String
+  fechaInicio    DateTime?
+  fechaFin       DateTime?
+  hash           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  convocatorias Convocatoria[]
+  mesas          Mesa[]
+  conflictos     ConflictoElectoral[]
+  ventanas       VentanaRevelacion[]
+}
+
+model Convocatoria {
+  id                 String           @id @default(uuid())
+  organizacionId     String
+  procesoElectoralId String
+  titulo             String
+  contenido          String
+  fechaPublicacion   DateTime
+  fechaLimite        DateTime?
+  estado             String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  organizacion       Organizacion    @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  procesoElectoral   ProcesoElectoral @relation(fields: [procesoElectoralId], references: [id], onDelete: Cascade)
+}
+
+model Mesa {
+  id                 String           @id @default(uuid())
+  organizacionId     String
+  procesoElectoralId String
+  nivelId            String?
+  nombre             String
+  estado             String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  organizacion       Organizacion    @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  procesoElectoral   ProcesoElectoral @relation(fields: [procesoElectoralId], references: [id], onDelete: Cascade)
+  nivel              Nivel?           @relation(fields: [nivelId], references: [id], onDelete: SetNull)
+  acreditaciones     Acreditacion[]
+  votos              VotoEmision[]
+}
+
+model Acreditacion {
+  id          String   @id @default(uuid())
+  mesaId      String
+  miembroId   String
+  estado      String
+  fecha       DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  mesa        Mesa     @relation(fields: [mesaId], references: [id], onDelete: Cascade)
+  miembro     Miembro  @relation(fields: [miembroId], references: [id], onDelete: Cascade)
+
+  @@unique([mesaId, miembroId])
+}
+
+model VotoEmision {
+  id             String       @id @default(uuid())
+  reciboHash     String       @unique
+  rvvCodigo      String
+  organizacionId String
+  mesaId         String
+  miembroId      String
+  cifrado        String
+  timestamp      DateTime
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  mesa           Mesa         @relation(fields: [mesaId], references: [id], onDelete: Cascade)
+  miembro        Miembro      @relation(fields: [miembroId], references: [id], onDelete: Restrict)
+  recibo         ReciboVerificacion?
+  verificaciones VerificacionVoto[]
+}
+
+model ReciboVerificacion {
+  id             String      @id @default(uuid())
+  votoEmisionId  String      @unique
+  codigo         String
+  verificado     Boolean     @default(false)
+  fechaVerificacion DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  votoEmision    VotoEmision @relation(fields: [votoEmisionId], references: [id], onDelete: Cascade)
+}
+
+model ConflictoElectoral {
+  id                 String           @id @default(uuid())
+  organizacionId     String
+  procesoElectoralId String
+  motivo             String
+  estado             String
+  fechaApertura      DateTime          @default(now())
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  organizacion       Organizacion     @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  procesoElectoral   ProcesoElectoral @relation(fields: [procesoElectoralId], references: [id], onDelete: Cascade)
+  verificaciones     VerificacionVoto[]
+  resoluciones       ResolucionConflicto[]
+}
+
+model VentanaRevelacion {
+  id                 String           @id @default(uuid())
+  procesoElectoralId String
+  estado             String
+  fechaInicio        DateTime
+  fechaFin           DateTime
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  procesoElectoral   ProcesoElectoral @relation(fields: [procesoElectoralId], references: [id], onDelete: Cascade)
+  solicitudes        SolicitudRevelacion[]
+}
+
+model SolicitudRevelacion {
+  id             String           @id @default(uuid())
+  ventanaId      String
+  solicitanteId  String
+  motivo         String
+  estado         String
+  fechaSolicitud DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  ventana        VentanaRevelacion @relation(fields: [ventanaId], references: [id], onDelete: Cascade)
+  solicitante    Usuario          @relation("SolicitanteRevelacion", fields: [solicitanteId], references: [id], onDelete: Restrict)
+}
+
+model VerificacionVoto {
+  id             String            @id @default(uuid())
+  votoEmisionId  String
+  conflictoId    String?
+  codigo         String
+  resultado      String
+  fecha          DateTime          @default(now())
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  votoEmision    VotoEmision       @relation(fields: [votoEmisionId], references: [id], onDelete: Cascade)
+  conflicto      ConflictoElectoral? @relation(fields: [conflictoId], references: [id], onDelete: SetNull)
+}
+
+model ResolucionConflicto {
+  id             String            @id @default(uuid())
+  conflictoId    String
+  autoridadId    String
+  decision       String
+  fundamento     String
+  fecha          DateTime          @default(now())
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  conflicto      ConflictoElectoral @relation(fields: [conflictoId], references: [id], onDelete: Cascade)
+  autoridad      Miembro           @relation(fields: [autoridadId], references: [id], onDelete: Restrict)
+}
+
+model Prorroga {
+  id          String   @id @default(uuid())
+  mandatoId   String
+  motivo      String
+  fechaInicio DateTime
+  fechaFin    DateTime
+  estado      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  mandato     Mandato  @relation(fields: [mandatoId], references: [id], onDelete: Cascade)
+}
+
+model Denuncia {
+  id             String       @id @default(uuid())
+  organizacionId String
+  denuncianteId  String
+  denunciadoId   String?
+  motivo         String
+  evidenciaUrl   String?
+  estado         String
+  fecha          DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  denunciante    Usuario      @relation("Denunciante", fields: [denuncianteId], references: [id], onDelete: Restrict)
+  denunciado     Usuario?     @relation("Denunciado", fields: [denunciadoId], references: [id], onDelete: SetNull)
+}
+
+model Solicitud {
+  id             String       @id @default(uuid())
+  organizacionId String
+  solicitanteId  String
+  tipo           String
+  contenido      Json
+  estado         String
+  fechaSolicitud DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  solicitante    Usuario      @relation("Solicitante", fields: [solicitanteId], references: [id], onDelete: Restrict)
+  movimiento     SolicitudMovimiento?
+  externa        SolicitudExterna?
+}
+
+model SolicitudMovimiento {
+  id             String   @id @default(uuid())
+  solicitudId    String   @unique
+  miembroId      String
+  nivelOrigenId  String?
+  nivelDestinoId String
+  motivo         String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  solicitud      Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  miembro        Miembro  @relation(fields: [miembroId], references: [id], onDelete: Cascade)
+  nivelOrigen    Nivel?   @relation("NivelOrigen", fields: [nivelOrigenId], references: [id], onDelete: SetNull)
+  nivelDestino   Nivel    @relation("NivelDestino", fields: [nivelDestinoId], references: [id], onDelete: Restrict)
+}
+
+model SolicitudExterna {
+  id                    String   @id @default(uuid())
+  solicitudId           String   @unique
+  nombreSolicitante     String
+  ciSolicitante         String
+  datos                 Json
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  solicitud             Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+}
+
+model Reunion {
+  id             String       @id @default(uuid())
+  organizacionId String
+  nivelId        String
+  convocanteId   String
+  titulo         String
+  fecha          DateTime
+  lugar          String?
+  estado         String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel          Nivel        @relation(fields: [nivelId], references: [id], onDelete: Restrict)
+  convocante     Miembro      @relation("ConvocanteReunion", fields: [convocanteId], references: [id], onDelete: Restrict)
+  compromisos    Compromiso[]
+}
+
+model Compromiso {
+  id             String   @id @default(uuid())
+  reunionId      String
+  responsableId  String
+  descripcion    String
+  fechaLimite    DateTime?
+  estado         String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  reunion        Reunion  @relation(fields: [reunionId], references: [id], onDelete: Cascade)
+  responsable    Miembro  @relation("ResponsableCompromiso", fields: [responsableId], references: [id], onDelete: Restrict)
+}
+
+model Proyecto {
+  id             String       @id @default(uuid())
+  organizacionId String
+  nivelId        String?
+  responsableId  String
+  titulo         String
+  descripcion    String
+  estado         String
+  fechaInicio    DateTime?
+  fechaFin       DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel          Nivel?       @relation(fields: [nivelId], references: [id], onDelete: SetNull)
+  responsable    Miembro      @relation("ResponsableProyecto", fields: [responsableId], references: [id], onDelete: Restrict)
+  hitos          Hito[]
+}
+
+model Hito {
+  id          String   @id @default(uuid())
+  proyectoId  String
+  titulo      String
+  descripcion String?
+  fecha       DateTime
+  estado      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  proyecto    Proyecto @relation(fields: [proyectoId], references: [id], onDelete: Cascade)
+}
+
+model Documento {
+  id             String       @id @default(uuid())
+  organizacionId String
+  tipo           String
+  nivelId        String?
+  versionActual  Int
+  archivoUrl     String
+  hash           String
+  acceso         String
+  fecha          DateTime
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel          Nivel?       @relation(fields: [nivelId], references: [id], onDelete: SetNull)
+  versiones      DocumentoVersion[]
+}
+
+model DocumentoVersion {
+  id          String   @id @default(uuid())
+  documentoId String
+  version     Int
+  archivoUrl  String
+  hash        String
+  autorId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  documento   Documento @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+  autor       Usuario  @relation("VersionAutor", fields: [autorId], references: [id], onDelete: Restrict)
+
+  @@unique([documentoId, version])
+}
+
+model Noticia {
+  id              String       @id @default(uuid())
+  organizacionId  String?
+  autorId         String
+  tipo            String
+  titulo          String
+  contenido       String
+  categoria       String
+  audioUrl        String?
+  fotoUrl         String?
+  videoUrl        String?
+  estado          String
+  fechaPublicacion DateTime
+  vistasCount     Int          @default(0)
+  hash            String
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organizacion    Organizacion? @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  autor           Usuario      @relation("AutorNoticia", fields: [autorId], references: [id], onDelete: Restrict)
+  reacciones      NoticiaReaccion[]
+  lecturas        NoticiaLectura[]
+  guardados       NoticiaGuardada[]
+
+  @@index([organizacionId, estado])
+  @@index([fechaPublicacion(sort: Desc)])
+}
+
+model NoticiaReaccion {
+  id        String   @id @default(uuid())
+  noticiaId String
+  usuarioId String
+  tipo      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  noticia   Noticia  @relation(fields: [noticiaId], references: [id], onDelete: Cascade)
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([noticiaId, usuarioId])
+}
+
+model NoticiaLectura {
+  id        String   @id @default(uuid())
+  noticiaId String
+  usuarioId String
+  leidaEn   DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  noticia   Noticia  @relation(fields: [noticiaId], references: [id], onDelete: Cascade)
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([noticiaId, usuarioId])
+}
+
+model NoticiaGuardada {
+  id        String   @id @default(uuid())
+  noticiaId String
+  usuarioId String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  noticia   Noticia  @relation(fields: [noticiaId], references: [id], onDelete: Cascade)
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([noticiaId, usuarioId])
+}
+
+model Auditoria {
+  id             String       @id @default(uuid())
+  organizacionId String
+  entidad        String
+  entidadId      String
+  accion         String
+  actorId        String
+  hashAnterior   String?
+  hashNuevo      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  actor          Usuario      @relation("ActorAuditoria", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([organizacionId, createdAt])
+}
+
+model SyncQueue {
+  id               String       @id @default(uuid())
+  operationId      String       @unique
+  organizacionId   String
+  entityType       String
+  entityId         String
+  operation        String
+  payload          Bytes
+  estado           String
+  prioridad        Int          @default(0)
+  intentos         Int          @default(0)
+  proximaReintento DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organizacion     Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+}
+
+model BlockchainAnchor {
+  id             String       @id @default(uuid())
+  hash           String
+  hashAnterior   String?
+  organizacionId String
+  entidad        String
+  entidadId      String
+  blockRef       String?
+  txId           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+
+  @@index([organizacionId, createdAt])
+}
+
+model Anuncio {
+  id              String       @id @default(uuid())
+  organizacionId  String
+  autorId         String
+  titulo          String
+  contenido       String
+  estado          String
+  fechaPublicacion DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organizacion    Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  autor           Usuario      @relation("AutorAnuncio", fields: [autorId], references: [id], onDelete: Restrict)
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  emisorId       String
+  destinatarioId String
+  contenido      String
+  leidoEn        DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  emisor         Usuario  @relation("MensajeEmisor", fields: [emisorId], references: [id], onDelete: Cascade)
+  destinatario   Usuario  @relation("MensajeDestinatario", fields: [destinatarioId], references: [id], onDelete: Cascade)
+}
+
+model Instructiva {
+  id             String       @id @default(uuid())
+  organizacionId String
+  nivelId        String
+  autorId        String
+  titulo         String
+  contenido      String
+  estado         String
+  fecha          DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  nivel          Nivel        @relation(fields: [nivelId], references: [id], onDelete: Restrict)
+  autor          Miembro      @relation("AutorInstructiva", fields: [autorId], references: [id], onDelete: Restrict)
+  refrendos      InstructivaRefrendo[]
+}
+
+model InstructivaRefrendo {
+  id             String      @id @default(uuid())
+  instructivaId  String
+  miembroId      String
+  estado         String
+  fecha          DateTime    @default(now())
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  instructiva    Instructiva @relation(fields: [instructivaId], references: [id], onDelete: Cascade)
+  miembro        Miembro     @relation(fields: [miembroId], references: [id], onDelete: Cascade)
+
+  @@unique([instructivaId, miembroId])
+}
+
+model InformeGestion {
+  id             String       @id @default(uuid())
+  organizacionId String
+  miembroId      String
+  periodo        String
+  contenido      String
+  archivoUrl     String?
+  estado         String
+  fecha          DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  miembro        Miembro      @relation(fields: [miembroId], references: [id], onDelete: Restrict)
+}
+
+model Aporte {
+  id             String       @id @default(uuid())
+  organizacionId String
+  miembroId      String
+  monto          Decimal      @db.Decimal(12, 2)
+  moneda         String
+  concepto       String
+  estado         String
+  fecha          DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  miembro        Miembro      @relation(fields: [miembroId], references: [id], onDelete: Restrict)
+}
+
+model EvaluacionDirigente {
+  id                 String       @id @default(uuid())
+  organizacionId     String
+  mandatoId          String
+  evaluadorUsuarioId String?
+  evaluadorMiembroId String?
+  evaluadoUsuarioId  String?
+  evaluadoMiembroId  String?
+  puntuacion         Int
+  comentarios        String?
+  fecha              DateTime     @default(now())
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  organizacion       Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+  mandato            Mandato      @relation(fields: [mandatoId], references: [id], onDelete: Cascade)
+  evaluadorUsuario   Usuario?     @relation("EvaluadorUsuario", fields: [evaluadorUsuarioId], references: [id], onDelete: SetNull)
+  evaluadorMiembro   Miembro?     @relation("EvaluadorMiembro", fields: [evaluadorMiembroId], references: [id], onDelete: SetNull)
+  evaluadoUsuario    Usuario?     @relation("EvaluadoUsuario", fields: [evaluadoUsuarioId], references: [id], onDelete: SetNull)
+  evaluadoMiembro    Miembro?     @relation("EvaluadoMiembro", fields: [evaluadoMiembroId], references: [id], onDelete: SetNull)
+}
+
+model ConsentimientoEstadistica {
+  id         String   @id @default(uuid())
+  usuarioId  String
+  consentido Boolean  @default(false)
+  fecha      DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  usuario    Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([usuarioId])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  usuarioId String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid())
+  usuarioId String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+}
