@@ -1,16 +1,23 @@
+import { ForbiddenException } from '@nestjs/common';
 import { RedisService } from '../../cache/redis.service';
 import { PrismaService } from '../../database/prisma.service';
+import { CreateLevelDto } from './dto/create-level.dto';
 import { ListOrganizationsDto } from './dto/list-organizations.dto';
 import { OrganizationsService } from './organizations.service';
 
 describe('OrganizationsService', () => {
+  const transaction = {
+    nivel: { findFirst: jest.fn(), create: jest.fn() },
+  };
   const prisma = {
     organizacion: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
       updateMany: jest.fn(),
     },
+    nivel: transaction.nivel,
     mandato: { findMany: jest.fn() },
+    $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   };
   const redis = { client: { get: jest.fn(), set: jest.fn() } };
@@ -18,6 +25,9 @@ describe('OrganizationsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$transaction.mockImplementation(
+      (work: (tx: typeof transaction) => Promise<unknown>) => work(transaction),
+    );
     service = new OrganizationsService(
       prisma as unknown as PrismaService,
       redis as unknown as RedisService,
@@ -63,6 +73,65 @@ describe('OrganizationsService', () => {
     });
   });
 
+  it('creates a child level under the authority member level', async () => {
+    transaction.nivel.findFirst
+      .mockResolvedValueOnce({ id: 'parent-level', orden: 0 })
+      .mockResolvedValueOnce({ orden: 1 });
+    transaction.nivel.create.mockResolvedValue({
+      id: 'child-level',
+      nombreLocal: 'Comité',
+      tipo: 'COMITE',
+      padreId: 'parent-level',
+      orden: 2,
+    });
+
+    await expect(
+      service.createChildLevel(
+        'organization-id',
+        'parent-level',
+        'PRESIDENTE',
+        {
+          padreId: 'parent-level',
+          nombreLocal: ' Comité ',
+          tipo: ' COMITE ',
+        } as CreateLevelDto,
+      ),
+    ).resolves.toEqual({
+      id: 'child-level',
+      nombreLocal: 'Comité',
+      tipo: 'COMITE',
+      padreId: 'parent-level',
+      orden: 2,
+    });
+    expect(transaction.nivel.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          organizacionId: 'organization-id',
+          nombreLocal: 'Comité',
+          tipo: 'COMITE',
+          padreId: 'parent-level',
+          orden: 2,
+        }),
+      }),
+    );
+  });
+
+  it('does not allow a regular member to create organizational levels', async () => {
+    await expect(
+      service.createChildLevel(
+        'organization-id',
+        '00000000-0000-4000-8000-000000000003',
+        'MIEMBRO',
+        {
+          padreId: '00000000-0000-4000-8000-000000000003',
+          nombreLocal: 'Comité',
+          tipo: 'COMITE',
+        } as CreateLevelDto,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('caches materialized-view statistics for five minutes', async () => {
     const stats = {
       miembros_activos: 8,
@@ -71,14 +140,26 @@ describe('OrganizationsService', () => {
       total_mandatos: 3,
       documentos_publicos: 4,
       total_documentos: 5,
+      ci: '1234567',
+      nombreCompleto: 'Persona privada',
     };
     redis.client.get.mockResolvedValue(null);
     prisma.$queryRaw.mockResolvedValue([{ data: stats }]);
 
-    await expect(service.getStats('organization-id')).resolves.toEqual(stats);
+    const safeStats = {
+      miembros_activos: 8,
+      total_miembros: 10,
+      mandatos_vigentes: 2,
+      total_mandatos: 3,
+      documentos_publicos: 4,
+      total_documentos: 5,
+    };
+    await expect(service.getStats('organization-id')).resolves.toEqual(
+      safeStats,
+    );
     expect(redis.client.set).toHaveBeenCalledWith(
       'organizations:organization-id:stats',
-      JSON.stringify(stats),
+      JSON.stringify(safeStats),
       'EX',
       300,
     );

@@ -73,6 +73,46 @@ describe('BajasService', () => {
     expect(queue.add).not.toHaveBeenCalled();
   });
 
+  it('includes the approval event hash in notifications sent to higher levels', async () => {
+    transaction.bajaDefinitiva.findUnique.mockResolvedValue({
+      id: 'death-request',
+      organizacionId: tenant.organizacionId,
+      usuarioId: 'deceased-user',
+      estado: 'PENDIENTE',
+      nivelAprobadorId: 'middle-level',
+      autoridadAprobadoraId: 'middle-approver',
+      motivo: 'Fallecimiento',
+      hash: 'request-hash',
+      cadenaNotificaciones: [{ hash: 'request-hash' }],
+    });
+    transaction.nivel.findFirst
+      .mockResolvedValueOnce({ padreId: 'root-level' })
+      .mockResolvedValueOnce({ id: 'root-level', padreId: null });
+    transaction.miembro.findMany.mockResolvedValue([
+      { id: 'root-member', usuarioId: 'root-user' },
+    ]);
+    transaction.miembro.updateMany.mockResolvedValue({ count: 2 });
+    transaction.bajaDefinitiva.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.approve(
+      'death-request',
+      { ...tenant, nivelId: 'middle-level' },
+      'middle-user',
+    );
+
+    expect(result.estado).toBe('NOTIFICADA');
+    expect(queue.add).toHaveBeenCalledWith(
+      'push-notification',
+      expect.objectContaining({
+        recipientUserId: 'root-user',
+        bajaId: 'death-request',
+        tipo: 'FALLECIMIENTO',
+        hash: result.hash,
+      }),
+      { jobId: `death-request-${result.hash.slice(0, 12)}-root-member` },
+    );
+  });
+
   it('forbids resolving a request from another organization', async () => {
     transaction.bajaDefinitiva.findUnique.mockResolvedValue({
       id: 'death-request',

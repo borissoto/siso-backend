@@ -56,6 +56,16 @@
       "targets": [{ "expr": "sum(rate(redis_keyspace_hits_total[5m])) / clamp_min(sum(rate(redis_keyspace_hits_total[5m])) + sum(rate(redis_keyspace_misses_total[5m])), 1)", "legendFormat": "cache hit ratio", "refId": "A" }],
       "title": "Redis cache hit ratio",
       "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "id": 6,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "expr": "max by (queue, state) (bullmq_queue_size)", "legendFormat": "{{queue}} / {{state}}", "refId": "A" }],
+      "title": "BullMQ queue size",
+      "type": "timeseries"
     }
   ],
   "schemaVersion": 39,

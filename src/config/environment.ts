@@ -29,6 +29,7 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   HOST: z.string().default('0.0.0.0'),
   DATABASE_URL: z.string().min(1),
+  DATABASE_READ_URL: z.string().url().optional(),
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('15m'),
@@ -42,7 +43,13 @@ const environmentSchema = z.object({
   FIREBASE_PROJECT_ID: z.string().optional(),
   FIREBASE_CLIENT_EMAIL: z.string().optional(),
   FIREBASE_PRIVATE_KEY: z.string().optional(),
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
   FABRIC_GATEWAY: z.string().optional(),
+  FABRIC_CONNECTION_PROFILE_PATH: z.string().optional(),
+  FABRIC_WALLET_PATH: z.string().optional(),
+  FABRIC_IDENTITY: z.string().optional(),
+  FABRIC_CHANNEL: z.string().optional(),
+  FABRIC_CHAINCODE: z.string().optional(),
   LOG_LEVEL: z.string().default('info'),
 });
 
