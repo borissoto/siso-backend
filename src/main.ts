@@ -12,6 +12,8 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { ValidationPipe } from '@nestjs/common';
+import { RedisIoAdapter } from './cache/redis-io.adapter';
+import { RedisService } from './cache/redis.service';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -19,6 +21,17 @@ async function bootstrap(): Promise<void> {
     new FastifyAdapter({ trustProxy: true, bodyLimit: 104857600 }),
   );
   const config = app.get(ConfigService);
+  const allowedOrigins = (config.get<string>('CORS_ORIGINS', 'http://localhost:3000'))
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const redisIoAdapter = new RedisIoAdapter(
+    app,
+    app.get(RedisService),
+    allowedOrigins,
+  );
+  await redisIoAdapter.connectToRedis();
+  app.useWebSocketAdapter(redisIoAdapter);
 
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -34,10 +47,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   await app.register(cors, {
-    origin: (config.get<string>('CORS_ORIGINS', 'http://localhost:3000'))
-      .split(',')
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    origin: allowedOrigins,
     credentials: true,
   });
   await app.register(compress, { encodings: ['gzip', 'br'] });

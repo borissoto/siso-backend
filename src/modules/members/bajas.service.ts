@@ -176,6 +176,7 @@ export class BajasService {
       `death-request-${tenant.miembroId}-${superior.id}`,
       'Solicitud de baja definitiva',
       'Hay una solicitud de baja por fallecimiento pendiente de aprobación.',
+      hash,
     );
     return { id: baja.id, estado: baja.estado };
   }
@@ -439,10 +440,18 @@ export class BajasService {
     suffix: string,
     title: string,
     body: string,
+    hash: string,
   ): Promise<void> {
     await this.queue.add(
       'push-notification',
-      { recipientUserId, bajaId, title, body },
+      {
+        recipientUserId,
+        bajaId,
+        title,
+        body,
+        tipo: 'FALLECIMIENTO',
+        hash,
+      },
       { jobId: `${bajaId}-${suffix}` },
     );
   }
@@ -460,6 +469,7 @@ export class BajasService {
           `${hash.slice(0, 12)}-${recipient.miembroId}`,
           'Solicitud de baja definitiva',
           `Una solicitud de baja requiere revisión en el nivel ${recipient.nivelId}.`,
+          hash,
         ),
       ),
     );

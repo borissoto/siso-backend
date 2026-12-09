@@ -7,6 +7,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { REQUIRE_TENANT_KEY } from '../decorators/require-tenant.decorator';
+import { ALLOW_INACTIVE_TENANT_MEMBER_KEY } from '../decorators/allow-inactive-tenant-member.decorator';
+import { SKIP_TENANT_KEY } from '../decorators/skip-tenant.decorator';
 import { PrismaService } from '../../database/prisma.service';
 import { TenantGuard } from './tenant.guard';
 
@@ -14,9 +16,15 @@ function createContext(
   request: Record<string, unknown>,
   handler: () => undefined = () => undefined,
   requireTenant = false,
+  allowInactiveMember = false,
+  skipTenant = false,
 ): ExecutionContext {
   class TestController {}
   if (requireTenant) Reflect.defineMetadata(REQUIRE_TENANT_KEY, true, TestController);
+  if (allowInactiveMember) {
+    Reflect.defineMetadata(ALLOW_INACTIVE_TENANT_MEMBER_KEY, true, handler);
+  }
+  if (skipTenant) Reflect.defineMetadata(SKIP_TENANT_KEY, true, handler);
 
   return {
     getType: () => 'http',
@@ -78,6 +86,26 @@ describe('TenantGuard', () => {
     );
   });
 
+  it('attaches tenant context for inactive members on explicitly allowed handlers', async () => {
+    const handler = () => undefined;
+    const request: Record<string, unknown> = {
+      headers: { 'x-organization-id': organizationA },
+      user: { userId: 'user-1' },
+    };
+    prisma.miembro.findFirst.mockResolvedValue({
+      id: 'member-1',
+      organizacionId: organizationA,
+      nivelId: 'level-1',
+      rol: 'MEMBER',
+    });
+
+    await expect(guard.canActivate(createContext(request, handler, true, true))).resolves.toBe(true);
+    expect(prisma.miembro.findFirst).toHaveBeenCalledWith({
+      where: { usuarioId: 'user-1', organizacionId: organizationA },
+      select: { id: true, organizacionId: true, nivelId: true, rol: true },
+    });
+  });
+
   it('forbids an organization A member from requesting organization B members', async () => {
     const request = {
       headers: { 'x-organization-id': organizationB },
@@ -104,6 +132,25 @@ describe('TenantGuard', () => {
 
   it('does not require organization context on unscoped routes', async () => {
     await expect(guard.canActivate(createContext({ headers: {} }))).resolves.toBe(true);
+    expect(prisma.miembro.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('ignores organization context on user-scoped routes that skip tenant resolution', async () => {
+    const handler = () => undefined;
+    await expect(
+      guard.canActivate(
+        createContext(
+          {
+            headers: { 'x-organization-id': 'malformed-org-context' },
+            user: { userId: 'user-1' },
+          },
+          handler,
+          false,
+          false,
+          true,
+        ),
+      ),
+    ).resolves.toBe(true);
     expect(prisma.miembro.findFirst).not.toHaveBeenCalled();
   });
 

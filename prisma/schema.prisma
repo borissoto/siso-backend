@@ -47,6 +47,12 @@ enum EstadoBajaDefinitiva {
   CERRADA
 }
 
+enum NivelAgregacionEstadistica {
+  ORGANIZACION
+  DEPARTAMENTO
+  ESTADO
+}
+
 model Usuario {
   id                       String                    @id @default(uuid())
   ci                       String                    @unique
@@ -113,7 +119,8 @@ model Organizacion {
   noticias           Noticia[]
   auditorias         Auditoria[]
   syncQueue          SyncQueue[]
-  blockchainAnchors  BlockchainAnchor[]
+  blockchainAnchors          BlockchainAnchor[]
+  consentimientosEstadistica ConsentimientoEstadistica[]
   anuncios           Anuncio[]
   instructivas       Instructiva[]
   informesGestion    InformeGestion[]
@@ -337,6 +344,8 @@ model VotoEmision {
   miembro        Miembro      @relation(fields: [miembroId], references: [id], onDelete: Restrict)
   recibo         ReciboVerificacion?
   verificaciones VerificacionVoto[]
+
+  @@unique([mesaId, miembroId])
 }
 
 model ReciboVerificacion {
@@ -593,6 +602,7 @@ model Noticia {
   fechaPublicacion DateTime
   vistasCount     Int          @default(0)
   hash            String
+  searchVector     Unsupported("tsvector")?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
   organizacion    Organizacion? @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
@@ -675,6 +685,8 @@ model SyncQueue {
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
   organizacion     Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
+
+  @@index([organizacionId, createdAt, id])
 }
 
 model BlockchainAnchor {
@@ -686,11 +698,13 @@ model BlockchainAnchor {
   entidadId      String
   blockRef       String?
   txId           String?
+  estado         String       @default("PENDING")
+  error          String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organizacion   Organizacion @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
 
-  @@index([organizacionId, createdAt])
+  @@index([organizacionId, hash, createdAt, id])
 }
 
 model Anuncio {
@@ -802,15 +816,18 @@ model EvaluacionDirigente {
 }
 
 model ConsentimientoEstadistica {
-  id         String   @id @default(uuid())
-  usuarioId  String
-  consentido Boolean  @default(false)
-  fecha      DateTime @default(now())
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  usuario    Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  id              String                     @id @default(uuid())
+  usuarioId       String
+  organizacionId  String?
+  comparte        Boolean                    @default(false)
+  nivelAgregacion NivelAgregacionEstadistica @default(ORGANIZACION)
+  fecha           DateTime                   @default(now())
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  usuario         Usuario                    @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  organizacion    Organizacion?              @relation(fields: [organizacionId], references: [id], onDelete: Cascade)
 
-  @@unique([usuarioId])
+  @@unique([usuarioId, organizacionId])
 }
 
 model RefreshToken {

@@ -10,6 +10,8 @@ import { Reflector } from '@nestjs/core';
 import { isUUID } from 'class-validator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { REQUIRE_TENANT_KEY } from '../decorators/require-tenant.decorator';
+import { ALLOW_INACTIVE_TENANT_MEMBER_KEY } from '../decorators/allow-inactive-tenant-member.decorator';
+import { SKIP_TENANT_KEY } from '../decorators/skip-tenant.decorator';
 import { PrismaService } from '../../database/prisma.service';
 
 interface TenantRequest {
@@ -34,10 +36,20 @@ export class TenantGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
+    const skipTenant = this.reflector.getAllAndOverride<boolean>(SKIP_TENANT_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (skipTenant) return true;
+
     const tenantRequired = this.reflector.getAllAndOverride<boolean>(REQUIRE_TENANT_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
+    const allowInactiveMember = this.reflector.getAllAndOverride<boolean>(
+      ALLOW_INACTIVE_TENANT_MEMBER_KEY,
+      [context.getHandler(), context.getClass()],
+    );
     const request = context.switchToHttp().getRequest<TenantRequest>();
     const header = request.headers['x-organization-id'];
     if (Array.isArray(header) && header.length !== 1) {
@@ -59,8 +71,9 @@ export class TenantGuard implements CanActivate {
     const usuarioId = request.user?.userId;
     if (!usuarioId) throw new UnauthorizedException('JWT user is required for organization access');
 
+    const membershipWhere = { usuarioId, organizacionId };
     const miembro = await this.prisma.miembro.findFirst({
-      where: { usuarioId, organizacionId, estadoVida: 'ACTIVO' },
+      where: allowInactiveMember ? membershipWhere : { ...membershipWhere, estadoVida: 'ACTIVO' },
       select: { id: true, organizacionId: true, nivelId: true, rol: true },
     });
     if (!miembro) {
